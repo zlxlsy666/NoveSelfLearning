@@ -1,0 +1,28 @@
+# 原始小说与闭卷答案目录（严禁提交任何版权正文）
+data/*
+!data/README.md
+inbox/*
+!inbox/README.md
+test/*.txt
+test/*.epub
+exports/
+
+# API 密钥与本地环境配置
+.env
+.env.local
+
+# 拆文产物（含原文锚点片段）
+拆文库/
+evidence/*.jsonl
+
+# 训练与闭卷重建过程日志
+runs/
+
+# 独立 Git 管理的技法库（不纳入主仓，独立跟踪演化）
+技法库/
+
+# 临时测试与系统文件
+.tmp-test*/
+*.log
+.DS_Store
+Thumbs.db

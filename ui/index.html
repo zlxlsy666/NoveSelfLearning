@@ -1,0 +1,662 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>NovelCraft 拆书工坊</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="workbench">
+      <aside class="rail">
+        <div class="brand">
+          <div class="brand-mark">砚</div>
+          <div>
+            <div class="brand-name">拆书工坊</div>
+            <div class="brand-sub">小说技法提炼台</div>
+          </div>
+        </div>
+
+        <nav class="nav" aria-label="主导航">
+          <button class="nav-item active" data-view="books">
+            <span>书库与导入</span>
+            <span class="nav-count" id="nav-books-count">0</span>
+          </button>
+          <button class="nav-item" data-view="batch">
+            <span>批量拆书台</span>
+            <span class="nav-dot" id="nav-job-dot"></span>
+          </button>
+          <button class="nav-item" data-view="reader">
+            <span>报告与文风阅读</span>
+          </button>
+          <button class="nav-item" data-view="skills">
+            <span>技法库管理</span>
+            <span class="nav-count" id="nav-skills-count">0</span>
+          </button>
+          <button class="nav-item" data-view="eval">
+            <span>闭卷盲测台</span>
+            <span class="nav-count" id="nav-evals-count">0</span>
+          </button>
+          <button class="nav-item" data-view="playground">
+            <span>原创试写与诊稿</span>
+          </button>
+          <button class="nav-item" data-view="settings">
+            <span>接口与模型</span>
+          </button>
+        </nav>
+
+        <div class="rail-footer">
+          <div class="status-row">
+            <span class="status-label">后台任务</span>
+            <span class="status-badge" id="rail-job-status">空闲</span>
+          </div>
+          <div class="status-row">
+            <span class="status-label">接口密钥</span>
+            <span class="status-badge" id="rail-api-status">未配置</span>
+          </div>
+          <div class="status-row">
+            <span class="status-label">技法库门禁</span>
+            <span class="status-badge" id="rail-lint-status">正常</span>
+          </div>
+        </div>
+      </aside>
+
+      <main class="canvas">
+        <header class="topbar">
+          <h1 class="view-title" id="view-title">书库与导入</h1>
+          <div class="topbar-actions">
+            <span class="toast" id="toast" role="status" aria-live="polite"></span>
+            <button class="btn btn-subtle" id="btn-refresh">刷新数据</button>
+          </div>
+        </header>
+
+        <!-- 视图 1：书库与导入 -->
+        <section class="view active" id="view-books">
+          <div class="upload-bar" id="dropzone">
+            <div class="upload-copy">
+              <h2>把小说 .txt 或 .epub 拖到这里，或点击选择多个文件</h2>
+              <p>零依赖原生解析 EPUB，自动兼容 UTF-8 与 GB18030，上传后立刻完成 0 成本切章、目录剔除、AI 流派预判与文风体检。</p>
+            </div>
+            <div class="upload-controls">
+              <label class="toggle-group">
+                <input type="checkbox" id="upload-holdout" />
+                <span>放入留出盲测池（不进训练，专供闭卷检验）</span>
+              </label>
+              <input type="file" id="file-input" accept=".txt,.epub" multiple hidden />
+              <button class="btn btn-primary" id="btn-pick-files">选择小说文件</button>
+            </div>
+          </div>
+
+          <div class="subview-bar">
+            <div class="tab-pills" id="books-subtabs">
+              <button class="pill active" data-btab="list">书库列表与量化横评</button>
+              <button class="pill" data-btab="folders">按 inbox/ 目录清理（1–3 级）与孤儿同步</button>
+            </div>
+          </div>
+
+          <div id="books-list-panel">
+            <div class="section-head">
+              <h3>当前书库与量化横评 <span class="muted" id="books-filter-summary"></span></h3>
+              <div class="section-actions">
+                <button class="btn btn-subtle" id="btn-quick-classify">让 AI 给全部书自动分类</button>
+                <button class="btn btn-primary" id="btn-goto-batch">前往批量拆书台</button>
+              </div>
+            </div>
+
+            <div class="filter-bar">
+              <input type="text" id="book-search" placeholder="搜索书名 / 流派 / 偷师重点…" />
+              <select id="book-genre-filter">
+                <option value="">全部流派</option>
+              </select>
+              <select id="book-status-filter">
+                <option value="all">全部状态</option>
+                <option value="unextracted">未拆正文（仅分类/体检）</option>
+                <option value="extracted">已拆出证据/报告</option>
+                <option value="holdout">仅看留出盲测书</option>
+              </select>
+              <button class="btn btn-tiny btn-subtle" id="btn-select-all-filtered">全选筛选结果</button>
+              <label class="toggle-group">
+                <input type="checkbox" id="batch-del-inbox" checked />
+                <span>同步删除 inbox/ 原文件</span>
+              </label>
+              <button class="btn btn-primary" id="btn-run-selected-books" disabled>去拆已选 (0)</button>
+              <button class="btn btn-danger" id="btn-batch-delete" disabled>批量删除已选 (0)</button>
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th style="width: 36px;"><input type="checkbox" id="books-check-all" title="全选当前页" /></th>
+                    <th>书名</th>
+                    <th>用途</th>
+                    <th>AI 流派分类</th>
+                    <th>拆解深度</th>
+                    <th>重点偷师方向</th>
+                    <th class="num">章数 / 字数</th>
+                    <th class="num">段长 / 单句成段</th>
+                    <th class="num">对话 / 情绪 / AI味</th>
+                    <th class="num">证据 / 批次</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="books-tbody">
+                  <tr><td colspan="11" class="empty-cell">正在加载书库…</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="pagination-bar" id="books-pagination">
+              <div class="pagination-info" id="books-page-info">第 1 / 1 页</div>
+              <div class="pagination-controls">
+                <select id="books-page-size">
+                  <option value="20" selected>20 本/页</option>
+                  <option value="50">50 本/页</option>
+                  <option value="100">100 本/页</option>
+                </select>
+                <button class="btn btn-tiny btn-subtle" id="btn-page-prev" disabled>上一页</button>
+                <button class="btn btn-tiny btn-subtle" id="btn-page-next" disabled>下一页</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="books-folders-panel" style="display: none;">
+            <div class="section-head">
+              <h3>按 inbox/ 目录批量清理（1–3 级目录）与孤儿书同步</h3>
+              <div class="section-actions">
+                <label class="toggle-group">
+                  <input type="checkbox" id="orphan-keep-reported" checked />
+                  <span>保留已产出报告/证据的书</span>
+                </label>
+                <button class="btn btn-danger" id="btn-prune-orphans" disabled>清理 inbox 中已不存在的书 (0)</button>
+              </div>
+            </div>
+
+            <div class="filter-bar">
+              <input type="text" id="folder-search" placeholder="搜索目录名（如：体育、军事、柳下挥）…" />
+              <div class="tab-pills" id="folder-depth-tabs">
+                <button class="pill active" data-fdepth="all">全部层级</button>
+                <button class="pill" data-fdepth="1">1 级目录</button>
+                <button class="pill" data-fdepth="2">2 级目录</button>
+                <button class="pill" data-fdepth="3">3 级目录</button>
+              </div>
+            </div>
+
+            <div class="table-wrap" style="max-height: 520px; overflow-y: auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th style="width: 72px;">层级</th>
+                    <th>inbox/ 目录路径</th>
+                    <th class="num" style="width: 110px;">含小说数</th>
+                    <th style="width: 150px;">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="inbox-folders-tbody">
+                  <tr><td colspan="4" class="empty-cell">正在扫描 inbox/ 目录…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- 视图 2：批量拆书台 -->
+        <section class="view" id="view-batch">
+          <div class="control-grid">
+            <div class="field">
+              <label for="batch-mode">拆书深度模式</label>
+              <select id="batch-mode">
+                <option value="auto">自动定档（由 AI 根据每本书决定 full / arc / sampled）</option>
+                <option value="arc">按卷深拆（前 60 章 + 中后段峰值 15 章 + 结尾 5 章）</option>
+                <option value="full">全本深拆（每 30 章自动滚出弧线汇总）</option>
+                <option value="sampled">高潮抽样（前 15 章 + 中后段峰值 15 章）</option>
+                <option value="golden">开篇海选（前 20 章快速筛书）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="batch-concurrency">最大并发数</label>
+              <input type="number" id="batch-concurrency" min="1" max="8" value="3" />
+            </div>
+            <div class="field">
+              <label for="batch-arc-chapters">按卷模式首卷章数</label>
+              <input type="number" id="batch-arc-chapters" min="10" max="300" value="60" />
+            </div>
+            <div class="field">
+              <label for="batch-max-tokens">Token 预算熔断（0 表示不限）</label>
+              <input type="number" id="batch-max-tokens" min="0" step="500000" value="5000000" />
+            </div>
+          </div>
+
+          <div class="target-books-box">
+            <div class="target-books-head">
+              <span id="batch-target-label"><strong>目标范围：全库训练书</strong>（可在下方选定具体几本，或在「书库与导入」勾选后点「去拆已选」）</span>
+              <div class="section-actions">
+                <input type="text" id="batch-book-pick-input" list="batch-books-datalist" placeholder="输入书名回车或点右侧添加…" style="width: 220px; padding: 5px 9px; border: 1px solid var(--line-strong); border-radius: 6px; font: inherit; font-size: 13px;" />
+                <datalist id="batch-books-datalist"></datalist>
+                <button class="btn btn-tiny btn-subtle" id="btn-batch-add-book">添加</button>
+                <button class="btn btn-tiny btn-subtle" id="btn-batch-clear-books" disabled>清空（改跑全库）</button>
+              </div>
+            </div>
+            <div class="target-chips" id="batch-target-chips"></div>
+            <div class="target-rerun-row" id="batch-rerun-single-wrap" style="display: none; margin-top: 8px;">
+              <label class="toggle-group">
+                <input type="checkbox" id="batch-rerun-single" checked />
+                <span>单书模式：允许重新执行本书已走过的流程（重分类 / 重拆已跑批次 / 刷新报告与文风 DNA）</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="action-strip">
+            <button class="btn btn-subtle" data-job="plan">刷新体检与队列</button>
+            <button class="btn btn-subtle" data-job="classify">AI 自动分类全库</button>
+            <button class="btn btn-subtle" data-job="dry-run">预估 Token 与批次数</button>
+            <button class="btn btn-primary" data-job="run">开始批量拆书</button>
+            <button class="btn btn-outline" data-job="distill">跨书自动提炼技法卡</button>
+            <button class="btn btn-danger" id="btn-stop-job" disabled>停止任务</button>
+          </div>
+
+          <div class="usage-strip" id="usage-strip">
+            <div class="usage-main">
+              <span class="usage-label">累计实耗 Token</span>
+              <strong id="usage-total-tokens">0</strong>
+              <span class="muted" id="usage-calls">（0 次调用）</span>
+            </div>
+            <div class="usage-stages" id="usage-stages"></div>
+          </div>
+
+          <div class="console-panel">
+            <div class="console-head">
+              <span id="console-title">实时执行日志（支持断点续跑，停止后不会丢失已完成批次）</span>
+              <button class="btn btn-tiny" id="btn-clear-log">清空视图</button>
+            </div>
+            <pre class="console-body" id="console-body">尚未启动任务。点击上方按钮开始执行，日志将实时显示在这里。</pre>
+          </div>
+        </section>
+
+        <!-- 视图 3：报告与文风阅读 -->
+        <section class="view" id="view-reader">
+          <div class="reader-toolbar">
+            <div class="field inline-field">
+              <label for="reader-book-select">选择书籍</label>
+              <select id="reader-book-select"></select>
+            </div>
+            <div class="tab-pills" id="reader-tabs">
+              <button class="pill active" data-rtab="report">拆文报告</button>
+              <button class="pill" data-rtab="dna">文风 DNA</button>
+              <button class="pill" data-rtab="metrics">量化体检表</button>
+              <button class="pill" data-rtab="evidence">六维证据账本</button>
+              <button class="pill" data-rtab="arcs">阶段弧线</button>
+            </div>
+            <div class="section-actions">
+              <button class="btn btn-subtle btn-tiny" id="btn-copy-reader">复制当前内容</button>
+              <button class="btn btn-outline btn-tiny" id="btn-download-reader">下载 .md</button>
+            </div>
+          </div>
+
+          <div class="reader-meta" id="reader-meta"></div>
+          <article class="reading-pane" id="reading-pane">
+            <p class="muted">请先在上方选择一本书查看拆解产物。</p>
+          </article>
+        </section>
+
+        <!-- 视图 4：技法库管理 -->
+        <section class="view" id="view-skills">
+          <div class="audit-banner" id="skills-audit-banner"></div>
+          <div class="subview-bar">
+            <div class="tab-pills" id="skills-subtabs">
+              <button class="pill active" data-stab="pack">一键打包使用（Prompt / Skill）</button>
+              <button class="pill" data-stab="edit">编辑与提交卡片</button>
+            </div>
+          </div>
+
+          <!-- 子面板 A：一键打包套用 -->
+          <div class="pack-layout" id="skills-pack-panel">
+            <div class="pack-config">
+              <div class="section-head compact">
+                <h3>选择要套用的技法卡</h3>
+                <div class="section-actions">
+                  <button class="btn btn-tiny btn-subtle" id="btn-pack-universal">仅选通用(00+01)</button>
+                  <button class="btn btn-tiny btn-subtle" id="btn-pack-all">全选</button>
+                  <button class="btn btn-tiny btn-subtle" id="btn-pack-none">清空</button>
+                </div>
+              </div>
+              <div id="pack-cards-checklist" class="pack-checklist"></div>
+
+              <div class="field" style="margin-top: 14px;">
+                <label for="pack-book-dna">叠加纯数字节奏参考（可选，只提取段长/对话/情绪数值，绝不含原文与书名）</label>
+                <select id="pack-book-dna">
+                  <option value="">不叠加数字节奏（纯抽象技法卡）</option>
+                </select>
+              </div>
+
+              <div class="field" style="margin-top: 12px;">
+                <label for="pack-format">输出格式</label>
+                <select id="pack-format">
+                  <option value="prompt">AI 写作提示词（直接贴进 DeepSeek / ChatGPT / Claude 写正文）</option>
+                  <option value="skill">标准 Agent Skill（SKILL.md，可放进 .agents/skills/ 长期自动生效）</option>
+                </select>
+              </div>
+
+              <div class="action-strip" style="margin-top: 16px; margin-bottom: 0;">
+                <button class="btn btn-primary" id="btn-build-pack">生成写作包</button>
+                <button class="btn btn-outline" id="btn-copy-pack">一键复制</button>
+                <button class="btn btn-subtle" id="btn-download-pack">下载 .md</button>
+                <button class="btn btn-subtle" id="btn-save-pack-disk">存到 exports/</button>
+              </div>
+            </div>
+
+            <div class="pack-preview">
+              <div class="section-head compact">
+                <h3 id="pack-preview-title">组装预览（生成后可直接复制给任意写书 AI）</h3>
+              </div>
+              <textarea id="pack-output" class="card-textarea pack-textarea" readonly placeholder="勾选左侧通用技法卡或对标文风后，点击「生成写作包」即可一键组装。"></textarea>
+            </div>
+          </div>
+
+          <!-- 子面板 B：编辑与提交卡片 -->
+          <div class="skills-layout" id="skills-edit-panel" style="display: none;">
+            <div class="skills-sidebar">
+              <div class="section-head compact">
+                <h3>技法卡列表</h3>
+                <button class="btn btn-tiny btn-primary" id="btn-new-card">新建卡片</button>
+              </div>
+              <div id="skills-tree" class="skills-tree"></div>
+
+              <div class="section-head compact" style="margin-top: 20px;">
+                <h3>跨书提炼待审候选</h3>
+              </div>
+              <div id="candidates-list" class="skills-tree"></div>
+
+              <div class="section-head compact" style="margin-top: 20px;">
+                <h3>技法库提交历史</h3>
+              </div>
+              <ul id="git-log-list" class="git-log"></ul>
+            </div>
+
+            <div class="skills-editor">
+              <div class="editor-meta-row">
+                <div class="field">
+                  <label for="card-folder">所属层级</label>
+                  <select id="card-folder">
+                    <option value="00_general_rules">00_general_rules（跨题材通用铁律）</option>
+                    <option value="01_craft_elements">01_craft_elements（跨流派手艺部件）</option>
+                    <option value="02_genre_specifics">02_genre_specifics（特定流派专属）</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="card-name">文件名（英文/拼音 .md）</label>
+                  <input type="text" id="card-name" placeholder="例如：dialogue-subtext.md" />
+                </div>
+              </div>
+
+              <div class="editor-counters">
+                <span id="card-line-count">0 / 50 行</span>
+                <span id="card-char-count">0 / 4800 字符</span>
+              </div>
+
+              <textarea id="card-content" class="card-textarea" spellcheck="false" placeholder="---&#10;description: 写清何时必须读这张卡，以及何时不适用。&#10;---&#10;&#10;## Rules&#10;写下一次写作的具体可执行动作，禁止出现章号和复盘腔。"></textarea>
+
+              <div class="lint-box" id="card-lint-box"></div>
+
+              <div class="editor-actions">
+                <button class="btn btn-primary" id="btn-save-card">保存并校验卡片</button>
+                <div class="commit-group">
+                  <input type="text" id="commit-message" placeholder="提交说明，例如：craft(urban): 新增开篇微动作人设卡" />
+                  <button class="btn btn-outline" id="btn-commit-pool">提交到技法库</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 视图 5：闭卷盲测台 -->
+        <section class="view" id="view-eval">
+          <div class="control-grid eval-grid">
+            <div class="field">
+              <label for="eval-book">选择盲测书（优先选留出盲测池书籍）</label>
+              <select id="eval-book"></select>
+            </div>
+            <div class="field">
+              <label for="eval-chapter">测试章节号</label>
+              <input type="number" id="eval-chapter" min="1" value="1" />
+            </div>
+            <div class="field">
+              <label for="eval-compare-git">对照历史技法库版本（可选第三臂）</label>
+              <select id="eval-compare-git">
+                <option value="">不对比（双臂：空白基线 vs 当前技法库）</option>
+              </select>
+            </div>
+            <div class="field" style="justify-content: flex-end;">
+              <label class="toggle-group" style="padding: 8px 0;">
+                <input type="checkbox" id="eval-allow-non-holdout" />
+                <span>允许对训练书跑自测</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="action-strip">
+            <button class="btn btn-primary" id="btn-run-eval">开始闭卷盲测</button>
+            <button class="btn btn-danger" id="btn-stop-eval" disabled>停止盲测</button>
+            <button class="btn btn-subtle" id="btn-refresh-evals">刷新历史报告</button>
+          </div>
+
+          <div class="console-panel compact-console" id="eval-console-wrap" style="display: none; margin-bottom: 18px;">
+            <div class="console-head">
+              <span>闭卷盲测实时日志（骨架提取 → Arm A / Arm B / Arm C 独立重建 → 量化对照）</span>
+            </div>
+            <pre class="console-body" id="eval-console-body" style="min-height: 140px; max-height: 240px;"></pre>
+          </div>
+
+          <div class="eval-layout">
+            <div class="skills-sidebar">
+              <div class="section-head compact">
+                <h3>历史盲测记录</h3>
+              </div>
+              <div id="eval-history-list" class="skills-tree">
+                <div class="muted" style="font-size: 12px;">暂无盲测记录。上传一本留出书后点击上方按钮开始。</div>
+              </div>
+            </div>
+
+            <div class="eval-reader">
+              <div class="reader-meta" id="eval-detail-meta"></div>
+              <article class="reading-pane" id="eval-detail-pane">
+                <p class="muted">在左侧选择一条历史盲测记录，或点击上方「开始闭卷盲测」生成空白基线与技法库重建的量化对比报告。</p>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <!-- 视图 6：原创试写与诊稿 -->
+        <section class="view" id="view-playground">
+          <div class="subview-bar">
+            <div class="tab-pills" id="pg-subtabs">
+              <button class="pill active" data-pgtab="draft">原创试写（章纲 → 样章 + 即时体检）</button>
+              <button class="pill" data-pgtab="critique">草稿体检（粘贴草稿 → 逐段诊稿建议）</button>
+            </div>
+          </div>
+
+          <!-- 子面板 1：原创试写 -->
+          <div class="pg-layout" id="pg-draft-panel">
+            <div class="pack-config">
+              <div class="section-head compact">
+                <h3>原创章纲输入（100% 脱离原著）</h3>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="pg-draft-genre">题材方向（可选）</label>
+                  <input type="text" id="pg-draft-genre" placeholder="例如：都市现实 / 悬疑推理" />
+                </div>
+                <div class="field">
+                  <label for="pg-draft-chars">目标字数</label>
+                  <input type="number" id="pg-draft-chars" min="400" max="6000" step="100" value="1500" />
+                </div>
+              </div>
+              <div class="field" style="margin-top: 12px;">
+                <label for="pg-draft-rhythm">纯数字节奏参考（可选，仅注入段长/对话数字目标，绝不含原著词句）</label>
+                <select id="pg-draft-rhythm">
+                  <option value="">不叠加数字节奏（仅用抽象技法库）</option>
+                </select>
+              </div>
+              <div class="field" style="margin-top: 12px;">
+                <label for="pg-draft-outline">输入你的原创章纲 / 场景事件</label>
+                <textarea id="pg-draft-outline" class="card-textarea" style="min-height: 220px; font-family: var(--sans);" placeholder="例如：&#10;1. 主角在旧货市场帮师父收账，发现对方拿出一块假印章试图赖账。&#10;2. 双方当众拉扯，主角没急着拆穿，而是借茶杯烫手的小动作试探出幕后主使。&#10;3. 章末留钩：对方走后，老板娘低声说出这块印章真正的来历。"></textarea>
+              </div>
+              <div class="action-strip" style="margin-top: 14px; margin-bottom: 0;">
+                <button class="btn btn-primary" id="btn-pg-draft">自动匹配技法并试写</button>
+              </div>
+            </div>
+
+            <div class="pack-preview">
+              <div class="section-head compact">
+                <h3>试写样章与即时体检</h3>
+                <div class="section-actions">
+                  <button class="btn btn-tiny btn-subtle" id="btn-pg-copy-draft">复制正文</button>
+                  <button class="btn btn-tiny btn-outline" id="btn-pg-dl-draft">下载 .md</button>
+                </div>
+              </div>
+              <div class="reader-meta" id="pg-draft-cards"></div>
+              <div class="metrics-bar" id="pg-draft-metrics"></div>
+              <textarea id="pg-draft-output" class="card-textarea pack-textarea" style="font-family: var(--serif); font-size: 14.5px; line-height: 1.8;" readonly placeholder="点击左侧「自动匹配技法并试写」后，系统将自动挑选最合适的抽象技法卡生成原创样章，并同步给出 0-token 量化体检。"></textarea>
+            </div>
+          </div>
+
+          <!-- 子面板 2：草稿体检 -->
+          <div class="pg-layout" id="pg-critique-panel" style="display: none;">
+            <div class="pack-config">
+              <div class="section-head compact">
+                <h3>粘贴你的原创草稿</h3>
+              </div>
+              <div class="field-row">
+                <div class="field">
+                  <label for="pg-crit-genre">题材方向（可选）</label>
+                  <input type="text" id="pg-crit-genre" placeholder="例如：都市 / 仙侠 / 言情" />
+                </div>
+                <div class="field">
+                  <label for="pg-crit-rhythm">节奏对标（纯数字，可选）</label>
+                  <select id="pg-crit-rhythm">
+                    <option value="">不叠加数字对标</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field" style="margin-top: 12px;">
+                <label for="pg-crit-input">待体检正文草稿（不代写覆盖你的文风，只给可执行修改建议）</label>
+                <textarea id="pg-crit-input" class="card-textarea" style="min-height: 300px; font-family: var(--serif);" placeholder="把你写好的章节草稿粘贴到这里…"></textarea>
+              </div>
+              <div class="action-strip" style="margin-top: 14px; margin-bottom: 0;">
+                <button class="btn btn-primary" id="btn-pg-critique">量化体检并生成诊稿建议</button>
+              </div>
+            </div>
+
+            <div class="pack-preview">
+              <div class="section-head compact">
+                <h3>责编诊稿报告</h3>
+                <div class="section-actions">
+                  <button class="btn btn-tiny btn-subtle" id="btn-pg-copy-crit">复制建议</button>
+                </div>
+              </div>
+              <div class="reader-meta" id="pg-crit-cards"></div>
+              <div class="metrics-bar" id="pg-crit-metrics"></div>
+              <article class="reading-pane" id="pg-crit-output" style="min-height: 340px; padding: 20px 24px;">
+                <p class="muted">粘贴草稿并点击左侧按钮，即可获得 0-token 节奏/AI味指标以及对照技法库的逐段改稿建议。</p>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        <!-- 视图 7：接口与模型设置 -->
+        <section class="view" id="view-settings">
+          <div class="settings-form">
+            <p class="settings-intro">配置保存在本地 <code>.env</code> 文件中（已加入 <code>.gitignore</code> 不会上传）。支持 OpenCode Go 订阅与 DeepSeek 官方 API，切换供应商会自动填入各自的 Base URL 与推荐模型，两边的 Key 分别保存。</p>
+
+            <div class="field">
+              <label for="set-provider">模型供应商</label>
+              <select id="set-provider"></select>
+              <p class="field-hint" id="set-provider-hint"></p>
+            </div>
+            <div class="field">
+              <label for="set-base-url">接口 Base URL（OpenAI 兼容，留空或使用预设时自动填充）</label>
+              <input type="text" id="set-base-url" value="https://opencode.ai/zen/go/v1" />
+            </div>
+            <div class="field">
+              <label for="set-api-key">API Key（留空或保持星号不覆盖已有密钥）</label>
+              <input type="password" id="set-api-key" placeholder="粘贴对应供应商的 API Key" />
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="set-fast-model">批量取证 / 分类模型（快模型）</label>
+                <input type="text" id="set-fast-model" value="deepseek-v4-flash" />
+              </div>
+              <div class="field">
+                <label for="set-strong-model">全书聚合 / 技法提炼模型（强模型）</label>
+                <input type="text" id="set-strong-model" value="deepseek-v4-pro" />
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="set-timeout">单次请求超时（毫秒）</label>
+                <input type="number" id="set-timeout" value="120000" min="15000" step="10000" />
+              </div>
+              <div class="field">
+                <label for="set-proxy-url">本地 HTTP 代理（可选，如 http://127.0.0.1:7892）</label>
+                <input type="text" id="set-proxy-url" placeholder="直连留空，需代理则填 http://127.0.0.1:7892" />
+              </div>
+            </div>
+
+            <div class="action-strip">
+              <button class="btn btn-primary" id="btn-save-settings">保存接口配置</button>
+              <button class="btn btn-outline" id="btn-check-models">检测可用模型</button>
+            </div>
+
+            <div class="models-result" id="models-result"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- 手工改分类弹窗 -->
+    <div class="modal-backdrop" id="classify-modal" style="display: none;">
+      <div class="modal-card">
+        <div class="section-head compact">
+          <h3>校准书籍分类与拆解策略</h3>
+        </div>
+        <div class="field">
+          <label>书名</label>
+          <input type="text" id="cls-book-name" readonly />
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="cls-genre">主流派</label>
+            <input type="text" id="cls-genre" placeholder="例如：都市重生 / 规则怪谈 / 古言权谋" />
+          </div>
+          <div class="field">
+            <label for="cls-channel">频道</label>
+            <select id="cls-channel">
+              <option value="男频">男频</option>
+              <option value="女频">女频</option>
+              <option value="双通道">双通道</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="cls-mode">推荐拆解深度</label>
+          <select id="cls-mode">
+            <option value="full">full（全本深拆）</option>
+            <option value="arc">arc（按卷深拆）</option>
+            <option value="sampled">sampled（高潮抽样）</option>
+            <option value="golden">golden（开篇海选）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cls-focus">重点偷师方向（用中文分号；分隔）</label>
+          <input type="text" id="cls-focus" placeholder="例如：对白推拉；时代感微锚点；章末留钩" />
+        </div>
+        <div class="action-strip" style="margin-bottom: 0; justify-content: flex-end;">
+          <button class="btn btn-subtle" id="btn-cls-cancel">取消</button>
+          <button class="btn btn-primary" id="btn-cls-save">保存分类</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
