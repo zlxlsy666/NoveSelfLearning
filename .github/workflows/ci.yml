@@ -1,0 +1,22 @@
+name: NovelCraft Regression Safety Net
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+jobs:
+  regression-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Run 0-Token Regression Safety Net (CI Mode)
+        run: node scripts/regression-guard.ts --ci

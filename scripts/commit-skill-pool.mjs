@@ -7,12 +7,14 @@
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { lintPool } from "./lint-skill-pool.mjs";
+import { auditSkillPool } from "./audit-skill-pool.ts";
 
 const args = process.argv.slice(2);
 const mIdx = args.indexOf("-m");
 const message = mIdx !== -1 ? args[mIdx + 1] : null;
+const allowDuplicates = args.includes("--allow-duplicates");
 if (!message) {
-  process.stderr.write('usage: node scripts/commit-skill-pool.mjs -m "craft(scope): reason"\n');
+  process.stderr.write('usage: node scripts/commit-skill-pool.mjs -m "craft(scope): reason" [--allow-duplicates]\n');
   process.exit(2);
 }
 
@@ -21,6 +23,17 @@ const problems = lintPool(poolDir);
 if (problems.length) {
   process.stderr.write("LINT_BLOCKED:\n" + problems.map((p) => `- ${p}`).join("\n") + "\n");
   process.exit(1);
+}
+
+if (!allowDuplicates) {
+  const audit = auditSkillPool(process.cwd());
+  if (audit.duplicate_warnings.length > 0) {
+    const lines = audit.duplicate_warnings.map(
+      (d) => `- ${d.card_a} <-> ${d.card_b} (similarity=${d.max_similarity})`
+    );
+    process.stderr.write("DUPLICATE_BLOCKED (先合并/退役重叠卡，或显式传 --allow-duplicates):\n" + lines.join("\n") + "\n");
+    process.exit(1);
+  }
 }
 
 const addRes = spawnSync("git", ["-C", poolDir, "add", "-A"], { encoding: "utf8" });
