@@ -14,7 +14,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseCsvIndex, physicalLines } from "./chapter-index.mjs";
-import { analyzeTextBlock } from "./quant-metrics.mjs";
+import { analyzeTextBlock, diagnoseDraftParagraphs } from "./quant-metrics.mjs";
 import { lintEntry } from "./lint-skill-pool.mjs";
 import { buildBatchPlan } from "./batch-plan.ts";
 import { collectCrossBookEvidence } from "./cross-book-distill.ts";
@@ -505,12 +505,14 @@ function cmdHelp(): void {
         "export-pack --format skill|prompt [--cards \"a,b\"] [--rhythm-book \"书名\"] [--name slug] [--out path]",
       ],
       "L4 闭卷盲测": [
+        "set-holdout --book \"未拆书名\" (将未拆书籍安全移入 inbox/holdout 留出盲测池)",
         "eval-prep --book \"留出书名\" [--chapter 1] [--allow-non-holdout]",
         "eval-metrics --human <file> --arm-a <file> --arm-c <file> [--arm-b <file>]",
       ],
       "L5 原创试写与诊稿": [
+        "golden-three [--book \"书名\" | --file <草稿前3章路径>]",
         "write-context [--genre \"流派\"] [--rhythm-book \"书名\"] [--cards \"a,b\"]",
-        "check-draft --file <path> [--rhythm-book \"书名\"]",
+        "check-draft --file <path> [--rhythm-book \"书名\"] [--long-limit 80]",
       ],
     },
   };
@@ -1612,12 +1614,178 @@ function main(): void {
       return;
     }
 
+    case "set-holdout": {
+      const book = safeBaseName(getStr(flags, "book"));
+      const bookDir = path.join(outDir, book);
+      if (!fs.existsSync(bookDir)) throw new Error(`拆文库中不存在《${book}》`);
+      const evItems = loadBookEvidenceItems(path.join(bookDir, "evidence"));
+      const hasReport = fs.existsSync(path.join(bookDir, "拆文报告.md"));
+      const hasDna = fs.existsSync(path.join(bookDir, "文风DNA.md"));
+      if (evItems.length > 0 || hasReport || hasDna) {
+        throw new Error(`《${book}》已有拆书取证或报告（evidence=${evItems.length}），为防闭卷泄题严禁划入 holdout，请挑一本完全未拆的新书`);
+      }
+
+      const srcAbs = resolveBookSourcePath(bookDir, rootDir);
+      const inboxAbs = path.resolve(inboxDir);
+      if (!srcAbs || !srcAbs.startsWith(inboxAbs + path.sep)) {
+        throw new Error(`《${book}》的原文件不在 inbox/ 中，无法自动移入 inbox/holdout/`);
+      }
+      const holdoutDir = path.join(inboxDir, "holdout");
+      fs.mkdirSync(holdoutDir, { recursive: true });
+      const destAbs = path.join(holdoutDir, path.basename(srcAbs));
+      if (srcAbs.toLowerCase() !== destAbs.toLowerCase()) {
+        fs.renameSync(srcAbs, destAbs);
+      }
+
+      // 清理旧训练期拆文缓存并重建最小 source_meta.json 指向 holdout
+      const relNew = path.relative(rootDir, destAbs);
+      const oldMeta = readJsonSafe<Record<string, unknown>>(path.join(bookDir, "source_meta.json")) || {};
+      oldMeta.source_file = relNew;
+      atomicWriteText(path.join(bookDir, "source_meta.json"), JSON.stringify(oldMeta, null, 2));
+      const batchesDir = path.join(bookDir, "_batches");
+      if (fs.existsSync(batchesDir)) fs.rmSync(batchesDir, { recursive: true, force: true });
+
+      const manifest = loadManifest(outDir);
+      if (manifest) {
+        const rec = manifest.books.find((b) => b.book === book);
+        if (rec) {
+          rec.is_holdout = true;
+          rec.source_file = relNew;
+          rec.selected_chapters = [];
+          rec.batches = [];
+          rec.batches_total = 0;
+          rec.batches_done = 0;
+          rec.batches_pending = 0;
+          saveManifest(outDir, manifest);
+        }
+      }
+      emit({ ok: true, book, is_holdout: true, moved_to: relNew });
+      return;
+    }
+
+    case "golden-three": {
+      const bookArg = getStr(flags, "book").trim();
+      const fileArg = getStr(flags, "file").trim();
+      if (!bookArg && !fileArg) throw new Error("必须提供 --book \"书名\" 或 --file <草稿路径>");
+
+      const chapterInputs: Array<{ chapter: number; title: string; text: string }> = [];
+      let label = "";
+
+      if (bookArg) {
+        const book = safeBaseName(bookArg);
+        label = book;
+        const bookDir = path.join(outDir, book);
+        const idxPath = path.join(bookDir, "chapter_index.csv");
+        if (!fs.existsSync(idxPath)) throw new Error(`未找到《${book}》的 chapter_index.csv`);
+        const rows = parseCsvIndex(idxPath) as Array<Record<string, string>>;
+        const lines = physicalLines(readBookNormalizedText(bookDir, rootDir));
+        for (const r of rows.slice(0, 3)) {
+          const s = parseInt(r.start_line, 10);
+          const e = parseInt(r.end_line, 10);
+          chapterInputs.push({
+            chapter: parseInt(r.chapter, 10),
+            title: r.title || `第${r.chapter}章`,
+            text: lines.slice(s - 1, e).join("\n"),
+          });
+        }
+      } else {
+        const absFile = resolveCallerPath(fileArg);
+        label = path.basename(absFile);
+        const raw = fs.readFileSync(absFile, "utf8");
+        const headingRe = /^(?:第[0-9一二三四五六七八九十百千万]+[章回节话][^\n]*|#{1,3}\s*第?[0-9一二三四五六七八九十]+[章回]?[^\n]*)$/gm;
+        const matches = [...raw.matchAll(headingRe)];
+        if (matches.length >= 2) {
+          for (let i = 0; i < Math.min(3, matches.length); i += 1) {
+            const start = matches[i].index!;
+            const end = i + 1 < matches.length ? matches[i + 1].index! : raw.length;
+            chapterInputs.push({
+              chapter: i + 1,
+              title: matches[i][0].trim(),
+              text: raw.slice(start, end).trim(),
+            });
+          }
+        } else {
+          chapterInputs.push({ chapter: 1, title: label, text: raw });
+        }
+      }
+
+      if (!chapterInputs.length) throw new Error("未提取到有效开篇章节内容");
+
+      // 开篇 500 字抓人度检查（签约编辑前 30 秒必看指标）
+      const ch1Text = chapterInputs[0].text;
+      const ch1Paras = ch1Text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter((l) => l && !/^第[0-9一二三四五六七八九十百千万]+[章回节话]/.test(l) && !/^#/.test(l));
+      let acc500 = "";
+      let maxParaIn500 = 0;
+      for (const p of ch1Paras) {
+        if (acc500.length >= 500) break;
+        const pLen = [...p.replace(/\s+/g, "")].length;
+        if (pLen > maxParaIn500) maxParaIn500 = pLen;
+        acc500 += (acc500 ? "\n" : "") + p;
+      }
+      const slice500 = acc500.slice(0, 500);
+      const firstQuoteIdx = slice500.search(/[“「"]/);
+      const exq500 = (slice500.match(/[！？!?]/g) || []).length;
+      const infoDumpRisk =
+        maxParaIn500 > 100 || (firstQuoteIdx === -1 && exq500 === 0) || (firstQuoteIdx > 260 && maxParaIn500 >= 75);
+
+      const editorialFlags: string[] = [];
+      if (maxParaIn500 > 120) editorialFlags.push(`劝退预警：开篇前500字出现 ${maxParaIn500} 字超长段，疑似世界观说明书`);
+      if (firstQuoteIdx === -1) editorialFlags.push("节奏提醒：开篇前500字无人物对白，建议确认是否有足够强的动作/危机钩子");
+
+      const chapterAudits = chapterInputs.map((ch) => {
+        const m = analyzeTextBlock(ch.text, { skipFirstHeadingLine: true }) as QuantMetrics;
+        const d = diagnoseDraftParagraphs(ch.text);
+        const ps = ch.text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        const endingPreview = ps.slice(-2).join(" / ").slice(0, 140);
+        if (d.ending_has_summary_slop) editorialFlags.push(`第${ch.chapter}章章尾踩中总结/升华腔，削弱翻页钩子`);
+        if (d.exposition_streaks > 0) editorialFlags.push(`第${ch.chapter}章存在 ${d.exposition_streaks} 处连续说明灌水区`);
+        if (m.ai_slop_total + d.structural_ai_total >= 3) {
+          editorialFlags.push(`第${ch.chapter}章 AI 味偏重（显性${m.ai_slop_total} + 隐性结构腔${d.structural_ai_total}）`);
+        }
+        return {
+          chapter: ch.chapter,
+          title: ch.title,
+          chars: m.chars,
+          para_len_median: m.para_len_median,
+          gt80_pct: m.gt80_pct,
+          dialogue_char_pct: m.dialogue_char_pct,
+          exclam_question_per_1k: m.exclam_question_per_1k,
+          ai_slop_total: m.ai_slop_total,
+          structural_ai_total: d.structural_ai_total,
+          exposition_streaks: d.exposition_streaks,
+          ending_has_summary_slop: d.ending_has_summary_slop,
+          ending_preview: endingPreview,
+        };
+      });
+
+      emit({
+        ok: true,
+        target: label,
+        chapters_checked: chapterAudits.length,
+        opening_500_audit: {
+          chars_checked: [...slice500.replace(/\s+/g, "")].length,
+          first_dialogue_char: firstQuoteIdx === -1 ? null : firstQuoteIdx,
+          first_500_exclam_question: exq500,
+          max_para_len_in_500: maxParaIn500,
+          info_dump_risk: infoDumpRisk,
+        },
+        chapters: chapterAudits,
+        editorial_flags: editorialFlags.length ? editorialFlags : ["黄金三章基础量化与开篇抓人度无明显劝退红灯"],
+      });
+      return;
+    }
+
     case "check-draft": {
       const fileArg = getStr(flags, "file");
       const textArg = getStr(flags, "text");
       if (!fileArg && !textArg) throw new Error("必须提供 --file <草稿路径> 或 --text \"草稿文本\"");
       const text = fileArg ? fs.readFileSync(resolveCallerPath(fileArg), "utf8") : textArg;
+      const longLimit = Math.max(40, getNum(flags, "long-limit", 80));
       const metrics = analyzeTextBlock(text) as QuantMetrics;
+      const diagnosis = diagnoseDraftParagraphs(text, { longParaLimit: longLimit });
       const rhythm = buildAnonymousRhythmTargets(rootDir, getStr(flags, "rhythm-book"));
       const deltas: Record<string, number> = {};
       if (rhythm.targets) {
@@ -1629,6 +1797,7 @@ function main(): void {
       emit({
         ok: true,
         metrics,
+        diagnosis,
         rhythm_targets_used: rhythm.used,
         rhythm_targets: rhythm.targets || null,
         rhythm_deltas: rhythm.used ? deltas : null,

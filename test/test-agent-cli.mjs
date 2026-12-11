@@ -341,6 +341,46 @@ function run() {
     const bs = runCli(["book-status", "--book", "长篇高光测试", ...R]).json;
     assert.equal(bs.batches_total, pw.batches_total);
     console.log("[PASS] 4. 高光窗口猎手（locate-scenes 精准锚定 + scout-chapters 突变/随机探针 + plan-windows 持久化）通过");
+
+    // 5. 逐段隐性 AI 病灶定位 + 黄金三章体检 + set-holdout 防泄题守卫测试
+    const sloppyDraft = path.join(sandbox, "sloppy-ch1-3.md");
+    fs.writeFileSync(
+      sloppyDraft,
+      [
+        "第1章 异界开篇",
+        "太古纪元之前，整片苍穹大陆由九大帝国与三十六座宗门共同维系着古老而庞大且极其复杂的灵气法则体系，每一代王朝更迭都伴随着漫长的疆域划分与血脉传承制度演变，世人皆以踏入仙途为毕生荣耀，而各大世家之间盘根错节的利益纠葛早已延续了整整三千年之久。",
+        "这片大陆的修行境界分为炼气、筑基、金丹、元婴、化神五个大层次，每一个大层次又细分为初期中期后期圆满四个小阶段，灵石则分为下品中品上品极品四种货币流通于各州郡坊市之间，寻常百姓终其一生也难窥其全貌。",
+        "北境寒州的地理格局尤为奇特，东临沧海西接荒漠，四季风雪不断，城池依山而建，商旅往来全靠官道驿站维系，每年秋末的赋税征收都是地方府衙最繁重的政务之一。",
+        "“你竟然敢违抗家规？”长老冷冷地说道，整个人显得格外气场强大。",
+        "他知道，这不是普通的羞辱，而是命运的考验。从这一刻起，他暗暗发誓，一切才刚刚开始。",
+        "第2章 暗流",
+        "清晨雨落，他把钥匙放回桌面。",
+        "“三日后交账。”掌柜压低声音。",
+        "他没答话，转身出门。",
+      ].join("\n\n"),
+      "utf8"
+    );
+    const cdBad = runCli(["check-draft", "--file", sloppyDraft, ...R]).json;
+    assert.equal(cdBad.ok, true);
+    assert.ok(cdBad.diagnosis.structural_ai_total >= 3, "should detect structural AI slop");
+    assert.ok(cdBad.diagnosis.exposition_streaks >= 1, "should detect exposition streak");
+    assert.equal(cdBad.diagnosis.ending_has_summary_slop, false);
+    assert.ok(cdBad.diagnosis.hotspots.length >= 4);
+
+    const g3 = runCli(["golden-three", "--file", sloppyDraft, ...R]).json;
+    assert.equal(g3.ok, true);
+    assert.equal(g3.chapters_checked, 2);
+    assert.equal(g3.opening_500_audit.info_dump_risk, true);
+    assert.equal(g3.chapters[0].ending_has_summary_slop, true);
+    assert.equal(g3.chapters[1].ending_has_summary_slop, false);
+
+    // set-holdout 必须拦截已有取证的书（商海测试），允许未拆新书（长篇高光测试）
+    runCli(["set-holdout", "--book", "商海测试", ...R], { expectFail: true });
+    const sh = runCli(["set-holdout", "--book", "长篇高光测试", ...R]).json;
+    assert.equal(sh.ok, true);
+    assert.equal(sh.is_holdout, true);
+    assert.ok(sh.moved_to.includes("holdout"));
+    console.log("[PASS] 5. 逐段隐性 AI 病灶定位 + 黄金三章体检 + set-holdout 防泄题守卫通过");
   } finally {
     fs.rmSync(sandbox, { recursive: true, force: true });
   }

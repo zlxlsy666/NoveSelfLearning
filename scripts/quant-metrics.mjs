@@ -23,6 +23,183 @@ const AI_SLOP_PHRASES = [
 ];
 const AI_SLOP_REGEXES = [/仿佛[^，。！？\n]{1,12}一般/g];
 
+// 隐性 AI 结构腔规则（编辑一眼识破的句式/结构指纹）
+const STRUCTURAL_AI_PATTERNS = [
+  {
+    id: "ai_antithesis",
+    label: "对称解释腔(不是…而是…)",
+    severity: "medium",
+    regex: /(?:不是|并非)[^，。！？\n]{1,18}[，,]?\s*而是/g,
+  },
+  {
+    id: "ai_ending_moral",
+    label: "段尾升华/宿命总结腔",
+    severity: "high",
+    regex: /他暗暗发誓|他暗下决心|他心中明白|从这一刻起|命运的齿轮|一切才刚刚开始|仅仅只是开始|这一刻[，,]他终于明白|没有人知道[，,]这场/g,
+  },
+  {
+    id: "ai_adverb_dialogue",
+    label: "对白后过度情绪副词标签",
+    severity: "medium",
+    regex: /[”」"]\s*[^，。！？\n]{0,8}(?:冷冷|淡淡|微微|深深|缓缓|轻轻|阴沉|愤怒|激动|得意|不屑|讥讽|戏谑)地?(?:说道|笑道|喝道|问道|冷哼道|低声道|开口道)/g,
+  },
+  {
+    id: "ai_abstract_telling",
+    label: "抽象定性贴标签(代替动作展示)",
+    severity: "medium",
+    regex: /显得格外|气场强大|深不可测|城府极深|杀气腾腾|令人不寒而栗|不怒自威|一时间气氛/g,
+  },
+];
+
+const ACTION_VERB_RE = /转身|抬头|低头|皱眉|冷笑|点头|摇头|拿起|放下|盯着|起身|坐下|站起|迈步|快步|挥手|伸手|抬手|握紧|攥紧|推开|拉开|拍了|敲了|拔剑|拔刀|抽身|一脚|一拳|瞥了|扫了|瞪大|撇嘴/;
+
+/**
+ * 逐段病灶定位仪（0 Token）：
+ * 精确指出隐性 AI 结构腔、显性套话、超长段落、连续设定灌水段、纯对话乒乓水文与章尾总结腔，
+ * 供作家/Agent 做“微创改稿”，只动病句不伤好段落。
+ */
+export function diagnoseDraftParagraphs(rawText, { longParaLimit = 80, maxHotspots = 25 } = {}) {
+  const lines = rawText.split(/\r?\n/);
+  const paragraphs = lines
+    .map((l) => l.trim())
+    .filter((l) => l && !/^(\.{3,}|…{1,}|—{2,})$/.test(l));
+
+  const hotspots = [];
+  const structuralCounts = {};
+  let structuralTotal = 0;
+  let longParaCount = 0;
+  let expositionStreaks = 0;
+  let dialogueWalls = 0;
+
+  let curExpoStreak = 0;
+  let curExpoStart = 0;
+  let curDlgStreak = 0;
+  let curDlgStart = 0;
+
+  const pushSpot = (paraIdx, severity, category, detail, text) => {
+    hotspots.push({
+      para_idx: paraIdx,
+      severity,
+      category,
+      detail,
+      snippet: text.length > 68 ? text.slice(0, 68) + "…" : text,
+    });
+  };
+
+  for (let i = 0; i < paragraphs.length; i += 1) {
+    const p = paragraphs[i];
+    const pIdx = i + 1;
+    const len = [...p.replace(/\s+/g, "")].length;
+    const quoteMatches = p.match(/[“「"]([^”」"\n]*)[”」"]/g) || [];
+    const qLen = quoteMatches.reduce((acc, m) => acc + [...m.slice(1, -1).replace(/\s+/g, "")].length, 0);
+    const isDialogue = /^[“「"]/.test(p) || (len > 0 && qLen > len * 0.45);
+    const hasAction = ACTION_VERB_RE.test(p.replace(/[“「"][^”」"\n]*[”」"]/g, ""));
+
+    // 1. 显性 AI 套话与廉价转折词
+    const explicitHits = [];
+    for (const phrase of AI_SLOP_PHRASES) {
+      if (p.includes(phrase)) explicitHits.push(phrase);
+    }
+    for (const rx of AI_SLOP_REGEXES) {
+      const m = p.match(new RegExp(rx.source, "g"));
+      if (m) explicitHits.push(...m);
+    }
+    if (explicitHits.length) {
+      pushSpot(pIdx, "high", "explicit_ai_slop", `命中显性AI套话：${[...new Set(explicitHits)].join("、")}`, p);
+    }
+
+    const cheapFound = CHEAP_TRANSITIONS.filter((w) => p.includes(w));
+    if (cheapFound.length >= 2) {
+      pushSpot(pIdx, "medium", "cheap_transition_cluster", `单段密集廉价转折词：${cheapFound.join("、")}`, p);
+    }
+
+    // 2. 隐性 AI 结构腔
+    for (const pat of STRUCTURAL_AI_PATTERNS) {
+      const m = p.match(new RegExp(pat.regex.source, "g"));
+      if (m && m.length) {
+        structuralCounts[pat.id] = (structuralCounts[pat.id] || 0) + m.length;
+        structuralTotal += m.length;
+        pushSpot(pIdx, pat.severity, pat.id, `${pat.label}：${[...new Set(m)].slice(0, 2).join(" / ")}`, p);
+      }
+    }
+
+    // 3. 超长段落（竖屏压迫感）
+    if (len > longParaLimit) {
+      longParaCount += 1;
+      pushSpot(pIdx, len > 130 ? "high" : "medium", "long_paragraph", `超长段（${len}字 > ${longParaLimit}字建议拆行）`, p);
+    }
+
+    // 4. 连续无对白无动作说明灌水段
+    if (!isDialogue && len >= 55 && !hasAction) {
+      if (curExpoStreak === 0) curExpoStart = pIdx;
+      curExpoStreak += 1;
+    } else {
+      if (curExpoStreak >= 3) {
+        expositionStreaks += 1;
+        pushSpot(curExpoStart, "high", "exposition_streak", `第${curExpoStart}-${pIdx - 1}段连续${curExpoStreak}段长说明无动作/对话（疑似设定灌水）`, paragraphs[curExpoStart - 1]);
+      }
+      curExpoStreak = 0;
+    }
+
+    // 5. 连续纯对话无动作乒乓水文
+    if (isDialogue && !hasAction) {
+      if (curDlgStreak === 0) curDlgStart = pIdx;
+      curDlgStreak += 1;
+    } else {
+      if (curDlgStreak >= 6) {
+        dialogueWalls += 1;
+        pushSpot(curDlgStart, "medium", "dialogue_wall", `第${curDlgStart}-${pIdx - 1}段连续${curDlgStreak}句纯对白缺动作/场景穿插`, paragraphs[curDlgStart - 1]);
+      }
+      curDlgStreak = 0;
+    }
+  }
+
+  if (curExpoStreak >= 3) {
+    expositionStreaks += 1;
+    pushSpot(curExpoStart, "high", "exposition_streak", `第${curExpoStart}-${paragraphs.length}段连续${curExpoStreak}段长说明无动作/对话`, paragraphs[curExpoStart - 1]);
+  }
+  if (curDlgStreak >= 6) {
+    dialogueWalls += 1;
+    pushSpot(curDlgStart, "medium", "dialogue_wall", `第${curDlgStart}-${paragraphs.length}段连续${curDlgStreak}句纯对白缺动作穿插`, paragraphs[curDlgStart - 1]);
+  }
+
+  // 6. 章尾最后 3 段总结腔检查
+  const tailStart = Math.max(0, paragraphs.length - 3);
+  const tailText = paragraphs.slice(tailStart).join("\n");
+  const endingSummaryRe = /暗暗发誓|暗下决心|心中明白|总而言之|综上所述|一切才刚刚开始|仅仅只是开始|从这一刻起|心中感慨|不禁感叹|未来的路还很长/;
+  const endingHasSummarySlop = endingSummaryRe.test(tailText);
+  if (endingHasSummarySlop) {
+    pushSpot(paragraphs.length, "high", "ending_summary_slop", "章尾最后3段出现心理总结/升华腔，削弱翻页钩子", paragraphs[paragraphs.length - 1]);
+  }
+
+  // 高优先级病灶排前面，同优先级按段号升序
+  hotspots.sort((a, b) => {
+    if (a.severity !== b.severity) return a.severity === "high" ? -1 : 1;
+    return a.para_idx - b.para_idx;
+  });
+
+  const healthFlags = [];
+  if (structuralTotal > 0) healthFlags.push(`命中隐性AI结构腔 ${structuralTotal} 处`);
+  if (expositionStreaks > 0) healthFlags.push(`存在 ${expositionStreaks} 处连续说明灌水区`);
+  if (dialogueWalls > 0) healthFlags.push(`存在 ${dialogueWalls} 处纯对白缺动作区`);
+  if (endingHasSummarySlop) healthFlags.push("章尾存在心理总结/升华腔");
+  if (longParaCount > Math.max(2, Math.floor(paragraphs.length * 0.12))) {
+    healthFlags.push(`超长段偏多（${longParaCount} 段 >${longParaLimit}字）`);
+  }
+
+  return {
+    total_paragraphs: paragraphs.length,
+    structural_ai_total: structuralTotal,
+    structural_ai_hits: structuralCounts,
+    long_para_count: longParaCount,
+    exposition_streaks: expositionStreaks,
+    dialogue_walls: dialogueWalls,
+    ending_has_summary_slop: endingHasSummarySlop,
+    health_flags: healthFlags.length ? healthFlags : ["未发现明显结构性病灶"],
+    hotspots: hotspots.slice(0, maxHotspots),
+  };
+}
+
 function median(nums) {
   if (!nums.length) return 0;
   const s = [...nums].sort((a, b) => a - b);
