@@ -39,6 +39,11 @@ const SPECIAL_RE = new RegExp(
     `(?:[\\s:：\\-—]+(?<title>.*))?\\s*$`
 );
 const TITLE_PREFIX_RE = /^[\s\-—:：、.．,，]+/;
+// 部分 txt 用装饰符包裹章节标题（如 `===第一章 xxx===`、`***第2章***`），先剥壳再匹配
+const HEADING_DECOR_RE = /^[=＝*＊~～·]{2,}\s*|\s*[=＝*＊~～·]{2,}$/g;
+function stripHeadingDecoration(text) {
+  return text.replace(HEADING_DECOR_RE, "").trim();
+}
 const DIGITS = {
   "〇": 0, "零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
   "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
@@ -116,7 +121,9 @@ export function sanitizeBookTitle(filePathOrName) {
   const bookBracket = /《([^》]+)》/.exec(base);
   let name = bookBracket ? bookBracket[1] : base;
   name = name
-    .replace(/[（(][^）)]*(?:校对|精校|全本|完结|整理|TXT|txt|未删节)[^）)]*[）)]/g, "")
+    .replace(/^\s*\[[^\]]*(?:sxsy|soushu|zlib|z-lib|1lib|zlibrary|www\.|\.com|\.org|\.pw|\.sk)[^\]]*\]\s*/gi, "")
+    .replace(/^\s*[A-Za-z0-9._-]+\.(?:com|org|pw|sk|net|cc)@\s*/gi, "")
+    .replace(/[（(][^）)]*(?:校对|精校|全本|完结|整理|TXT|txt|未删节|z-library|z-lib|1lib|zlibrary)[^）)]*[）)]/g, "")
     .replace(/【[^】]*(?:校对|精校|全本|完结|整理|TXT|txt)[^】]*】/g, "")
     .replace(/(?:作者|著)\s*[:：].*$/g, "")
     .replace(/[\\/:*?"<>|]/g, "_")
@@ -202,9 +209,11 @@ function headingCandidates(lines) {
     const lineNumber = i + 1;
     const line = lines[i];
     const stripped = line.trim();
-    if (!stripped || [...stripped].length > MAX_HEADING_CHARS) continue;
+    if (!stripped) continue;
+    const decorated = stripHeadingDecoration(stripped);
+    if (!decorated || [...decorated].length > MAX_HEADING_CHARS) continue;
 
-    const combined = COMBINED_RE.exec(line);
+    const combined = COMBINED_RE.exec(decorated);
     if (combined) {
       volumeNumber = parseNumber(combined.groups.volume);
       const volSub = combined.groups.vol_title;
@@ -223,16 +232,16 @@ function headingCandidates(lines) {
       continue;
     }
 
-    const volume = VOLUME_RE.exec(line);
-    if (volume && !CHAPTER_RE.test(line) && [...stripped].length <= MAX_VOLUME_HEADING_CHARS && !/[。…]$/.test(stripped)) {
+    const volume = VOLUME_RE.exec(decorated);
+    if (volume && !CHAPTER_RE.test(decorated) && [...decorated].length <= MAX_VOLUME_HEADING_CHARS && !/[。…]$/.test(decorated)) {
       const rawVolume = volume.groups.number || volume.groups.cn_number;
       volumeNumber = parseNumber(rawVolume);
       volumeTitle = cleanTitle(volume.groups.title, volume.groups.cn_number ? `卷${rawVolume}` : `第${rawVolume}卷`);
       continue;
     }
 
-    const chapter = CHAPTER_RE.exec(line);
-    const english = ENGLISH_RE.exec(line);
+    const chapter = CHAPTER_RE.exec(decorated);
+    const english = ENGLISH_RE.exec(decorated);
     const match = chapter || english;
     if (match) {
       const rawChapter = match.groups.number;
@@ -251,7 +260,7 @@ function headingCandidates(lines) {
       continue;
     }
 
-    const special = SPECIAL_RE.exec(line);
+    const special = SPECIAL_RE.exec(decorated);
     if (special) {
       const label = special.groups.label;
       explicit.push({
@@ -265,7 +274,7 @@ function headingCandidates(lines) {
       continue;
     }
 
-    const numeric = NUMERIC_RE.exec(line);
+    const numeric = NUMERIC_RE.exec(decorated);
     if (numeric) {
       const rawChapter = numeric.groups.number;
       const value = parseNumber(rawChapter);
