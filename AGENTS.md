@@ -59,6 +59,8 @@
 | `novelcraft-distill` | L3 跨书/跨流派提炼、候选卡审批入库、技法库体检（重复卡/死卡）与导出写作包 |
 | `novelcraft-eval` | L4 闭卷腐蚀-重建盲测（严格隔离原章）、量化与散文差距诊断、增量改卡 |
 | `novelcraft-write` | L5 原创章纲试写、草稿体检诊稿与多轮改稿（支持从全局任意写作目录调用） |
+| `novel-manju-radar` | 网文 × 漫剧政策雷达、开书选向与漫改潜力评估、合同/AI 封号五大避坑体检 |
+| `manju-horror-greenlight` | 漫剧/短剧恐怖题材立项与合规判定（规则怪谈、中式恐怖、无限流、同质化换皮检查） |
 
 ---
 
@@ -66,4 +68,5 @@
 
 - 运行环境：Windows PowerShell 5.1 + Node.js v24（原生 TypeScript，`erasableSyntaxOnly` 风格，零第三方 npm 依赖，无 Python）。
 - 拆书默认采用 **高光窗口精拆（`spotlight`）**：黄金开篇（前 8 章）+ 全网名场面 `locate-scenes` 锚定扩窗 `[c-2, c+2]` + `scout-chapters` 分层突变/随机探针扩窗 → `plan-windows` 精准切 6–8 批，**严禁默认对千章长篇盲拆全本**（仅 ≤25 章短篇或用户显式要求时才跑 `full`）。
+- **防退化防护网硬纪律**：任何 Agent 修改了 `scripts/`、`prompts/` 或 `.agents/skills/` 后，**必须**运行 `node scripts/regression-guard.ts` 确认 6 大守卫全部 GREEN（0 FAIL）后才能交付或提交。
 - 批量处理时**默认跳过已完成书籍**（已有 `拆文报告.md` 且有 `文风DNA.md`）；仅在用户明确指定单本重拆时才重跑已完成流程。
